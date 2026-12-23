@@ -11,20 +11,23 @@ const pool = new pg.Pool({
   ssl: { rejectUnauthorized: false }
 });
 
-// Bina jadual pengguna secara automatik & masukkan 1 akaun admin ujian
+// Bina jadual pengguna (customers & staff) secara automatik
 const initDB = async () => {
   await pool.query(`
-    CREATE TABLE IF NOT EXISTS auth_users (
+    CREATE TABLE IF NOT EXISTS serepos_users (
       id SERIAL PRIMARY KEY,
-      username VARCHAR(100) UNIQUE NOT NULL,
-      password VARCHAR(100) NOT NULL,
-      role VARCHAR(50) DEFAULT 'staff'
+      name VARCHAR(150) NOT NULL,
+      email VARCHAR(150) UNIQUE NOT NULL,
+      password VARCHAR(150) DEFAULT '123456',
+      role VARCHAR(50) DEFAULT 'customer',
+      reward_points INT DEFAULT 0
     );
   `);
+  // Masukkan 1 akaun Staff lalai untuk ujian
   await pool.query(`
-    INSERT INTO auth_users (username, password, role)
-    VALUES ('admin', 'admin123', 'admin')
-    ON CONFLICT (username) DO NOTHING;
+    INSERT INTO serepos_users (name, email, password, role, reward_points)
+    VALUES ('Admin Staff', 'staff@serepos.com', 'staff123', 'staff', 0)
+    ON CONFLICT (email) DO NOTHING;
   `);
 };
 initDB().catch(err => console.error('Ralat DB Auth:', err));
@@ -33,35 +36,34 @@ app.get('/', (req, res) => {
   res.json({ service: 'SEREPOS Auth Service', status: 'Online' });
 });
 
-// API untuk Daftar Pengguna Baru
-app.post('/api/register', async (req, res) => {
-  const { username, password, role } = req.body;
+// API Rekod / Daftar Pengguna dari Frontend
+app.post('/api/sync-user', async (req, res) => {
+  const { name, email, role } = req.body;
   try {
-    const result = await pool.query(
-      'INSERT INTO auth_users (username, password, role) VALUES ($1, $2, $3) RETURNING id, username, role',
-      [username, password, role || 'staff']
+    const existing = await pool.query('SELECT * FROM serepos_users WHERE email = $1', [email]);
+    if (existing.rows.length > 0) {
+      const u = existing.rows[0];
+      return res.json({ name: u.name, email: u.email, role: u.role, rewardPoints: u.reward_points });
+    }
+    const inserted = await pool.query(
+      'INSERT INTO serepos_users (name, email, role, reward_points) VALUES ($1, $2, $3, 0) RETURNING *',
+      [name, email, role || 'customer']
     );
-    res.json({ success: true, user: result.rows[0] });
+    const u = inserted.rows[0];
+    res.json({ name: u.name, email: u.email, role: u.role, rewardPoints: u.reward_points });
   } catch (err) {
-    res.status(400).json({ success: false, message: 'Nama pengguna sudah wujud' });
+    res.status(500).json({ error: err.message });
   }
 });
 
-// API untuk Log Masuk (Login)
-app.post('/api/login', async (req, res) => {
-  const { username, password } = req.body;
+// API Kemaskini Mata Ganjaran (Reward Points)
+app.post('/api/update-points', async (req, res) => {
+  const { email, points } = req.body;
   try {
-    const result = await pool.query(
-      'SELECT id, username, role FROM auth_users WHERE username = $1 AND password = $2',
-      [username, password]
-    );
-    if (result.rows.length > 0) {
-      res.json({ success: true, user: result.rows[0] });
-    } else {
-      res.status(401).json({ success: false, message: 'Nama pengguna atau kata laluan salah' });
-    }
+    await pool.query('UPDATE serepos_users SET reward_points = $1 WHERE email = $2', [points, email]);
+    res.json({ success: true });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    res.status(500).json({ error: err.message });
   }
 });
 
